@@ -3,8 +3,8 @@
 # ==========================================
 # KONFIGURASI OPASITAS (0.01 - 1.0)
 # ==========================================
-TEXT_OPACITY="0.07"     # Semakin kecil semakin samar (0.07 = 7%)
-SHADOW_OPACITY="0.05"   # Bayangan tipis agar tetap terbaca di latar putih/terang
+TEXT_OPACITY="0.10"     # 10% (Pas: halus namun tetap jelas terbaca)
+SHADOW_OPACITY="0.07"   # 7% bayangan tipis untuk kontras di area terang
 # ==========================================
 
 if ! command -v magick &> /dev/null || ! command -v sha256sum &> /dev/null; then
@@ -81,9 +81,9 @@ process_doc() {
         local y_pos=$(( start_y + i * line_step ))
         local x_offset=$(( (i % 2) * (text_pixel_width / 2) - (width / 4) ))
 
-        # Bayangan ultra-tipis
+        # Bayangan tipis
         draw_cmds+=(-fill "rgba(0,0,0,$SHADOW_OPACITY)" -annotate "-30x-30+$((x_offset + 1))+$((y_pos + 1))" "$row_text")
-        # Teks utama ultra-subtle
+        # Teks utama
         draw_cmds+=(-fill "rgba(255,255,255,$TEXT_OPACITY)" -annotate "-30x-30+${x_offset}+${y_pos}" "$row_text")
     done
 
