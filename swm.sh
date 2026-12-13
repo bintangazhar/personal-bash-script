@@ -3,8 +3,8 @@
 # ==========================================
 # KONFIGURASI OPASITAS (0.01 - 1.0)
 # ==========================================
-TEXT_OPACITY="0.10"     # 10% (Pas: halus namun tetap jelas terbaca)
-SHADOW_OPACITY="0.07"   # 7% bayangan tipis untuk kontras di area terang
+TEXT_OPACITY="0.15"     # 15%
+SHADOW_OPACITY="0.10"   # 10% bayangan tipis untuk kontras di area terang
 # ==========================================
 
 if ! command -v magick &> /dev/null || ! command -v sha256sum &> /dev/null; then
