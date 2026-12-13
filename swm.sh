@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 
-# Cek ImageMagick & sha256sum
 if ! command -v magick &> /dev/null || ! command -v sha256sum &> /dev/null; then
     echo "Error: Pastikan 'magick' (ImageMagick) dan 'sha256sum' sudah terpasang."
     exit 1
@@ -8,7 +7,7 @@ fi
 
 if [ -z "$1" ]; then
     echo "Penggunaan:"
-    echo "  ./secure_wm.sh ktp.jpg \"VERIFIKASI BANK XYZ\""
+    echo "  secure_wm ktp.jpg \"VERIFIKASI BANK XYZ\""
     exit 1
 fi
 
@@ -19,10 +18,9 @@ DATE_STAMP=$(date +"%Y-%m-%d %H:%M")
 # Buat ID Pelacak Unik (12 karakter awal dari SHA-256)
 TRACKING_HASH=$(echo -n "${PURPOSE}-${DATE_STAMP}-${RANDOM}" | sha256sum | cut -c1-12 | tr '[:lower:]' '[:upper:]')
 
-# Format teks yang akan dicetak berulang di atas dokumen
-FULL_WM_TEXT="UNTUK: ${PURPOSE} • ${DATE_STAMP} • ID:${TRACKING_HASH}"
+# Teks watermark tanpa "UNTUK:" dengan spasi pemisah antar pengulangan
+FULL_WM_TEXT="${PURPOSE} • ${DATE_STAMP} • ID:${TRACKING_HASH}      "
 
-# Buat postfix nama file yang aman
 SAFE_POSTFIX=$(echo "$PURPOSE" | sed 's/[^a-zA-Z0-9 _-]//g' | xargs | tr ' ' '_')
 [ -z "$SAFE_POSTFIX" ] && SAFE_POSTFIX="secured"
 
@@ -38,46 +36,72 @@ process_doc() {
 
     local out_file="${dir}/${name}_${SAFE_POSTFIX}.jpg"
 
-    # Ambil dimensi gambar
-    local width=$(magick identify -format "%w" "$file" 2>/dev/null)
-    local height=$(magick identify -format "%h" "$file" 2>/dev/null)
+    # Ambil dimensi asli setelah auto-orient
+    local dims=$(magick "$file" -auto-orient -format "%w %h" info: 2>/dev/null)
+    local width=$(echo "$dims" | awk '{print $1}')
+    local height=$(echo "$dims" | awk '{print $2}')
 
     if [ -z "$width" ]; then
         echo "Melewati (bukan gambar valid): $file"
         return
     fi
 
-    # Ukuran font proporsional (1.6% dari lebar gambar agar halus dan tidak memblokir teks KTP)
-    local font_size=$(( width * 16 / 1000 ))
-    [ "$font_size" -lt 12 ] && font_size=12
+    # Ukuran font lebih ramping (1.3% dari lebar gambar) agar tidak mengganggu detail dokumen
+    local font_size=$(( width * 13 / 1000 ))
+    [ "$font_size" -lt 11 ] && font_size=11
 
-    # Buat tile pattern transparan berisi teks miring -30 derajat
-    # Menggunakan teks ganda (hitam tipis + putih tipis) agar terbaca di area terang maupun gelap
-    local tile_tmp=$(mktemp /tmp/wm_tile_XXXXXX.png)
+    # Hitung ukuran kanvas diagonal (2x sisi terpanjang)
+    local max_dim=$(( width > height ? width : height ))
+    local canvas_size=$(( max_dim * 2 ))
 
-    magick -size $((font_size * 28))x$((font_size * 8)) xc:none \
+    # Bangun pola baris teks berulang secara dinamis
+    local row_text=""
+    for i in {1..8}; do
+        row_text="${row_text}${FULL_WM_TEXT}"
+    done
+
+    local block_text=""
+    local line_count=$(( canvas_size / (font_size * 5) ))
+    [ "$line_count" -lt 8 ] && line_count=8
+
+    for ((i=0; i<line_count; i++)); do
+        if (( i % 2 == 0 )); then
+            block_text="${block_text}${row_text}\n"
+        else
+            block_text="${block_text}          ${row_text}\n"
+        fi
+    done
+
+    local overlay_tmp=$(mktemp /tmp/wm_overlay_XXXXXX.png)
+
+    # Opasitas diturunkan (0.09 bayangan & 0.14 putih) agar sangat subtle namun tetap terbaca saat diperbesar
+    magick -size "${canvas_size}x${canvas_size}" xc:none \
         -gravity center \
         -pointsize "$font_size" \
-        -fill "rgba(0,0,0,0.14)" -annotate -30x-30+1+1 "$FULL_WM_TEXT" \
-        -fill "rgba(255,255,255,0.22)" -annotate -30x-30+0+0 "$FULL_WM_TEXT" \
-        "$tile_tmp"
+        -interline-spacing $((font_size * 2)) \
+        -fill "rgba(0,0,0,0.09)" -annotate +1+1 "$block_text" \
+        -fill "rgba(255,255,255,0.14)" -annotate +0+0 "$block_text" \
+        -background none -rotate -30 \
+        +repage \
+        "$overlay_tmp"
 
-    # Gabungkan pattern ke dokumen, hapus EXIF lama (-strip), dan tanamkan Hash ke metadata Comment
+    # Tempelkan tepat di tengah dokumen asli, hapus EXIF lama, dan sisipkan Hash ke metadata
     magick "$file" \
         -auto-orient \
-        \( -size "${width}x${height}" tile:"$tile_tmp" \) \
+        "$overlay_tmp" \
+        -gravity center \
         -composite \
         -strip \
         -set comment "Protected Document | Purpose: ${PURPOSE} | Date: ${DATE_STAMP} | SHA256-ID: ${TRACKING_HASH}" \
         -quality 92 \
         "$out_file"
 
-    rm -f "$tile_tmp"
+    rm -f "$overlay_tmp"
 
     echo "------------------------------------------------"
     echo "File Aman  : $out_file"
     echo "Tujuan     : $PURPOSE"
-    echo "Tracking ID: $TRACKING_HASH (Tersimpan di visual & metadata)"
+    echo "Tracking ID: $TRACKING_HASH"
     echo "------------------------------------------------"
 }
 
@@ -92,4 +116,3 @@ else
     echo "Error: File atau folder '$INPUT' tidak ditemukan."
     exit 1
 fi
-
