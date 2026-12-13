@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 
+# ==========================================
+# KONFIGURASI OPASITAS (0.01 - 1.0)
+# ==========================================
+TEXT_OPACITY="0.07"     # Semakin kecil semakin samar (0.07 = 7%)
+SHADOW_OPACITY="0.05"   # Bayangan tipis agar tetap terbaca di latar putih/terang
+# ==========================================
+
 if ! command -v magick &> /dev/null || ! command -v sha256sum &> /dev/null; then
     echo "Error: Pastikan 'magick' (ImageMagick) dan 'sha256sum' sudah terpasang."
     exit 1
@@ -18,7 +25,7 @@ DATE_STAMP=$(date +"%Y-%m-%d %H:%M")
 # Buat ID Pelacak Unik (12 karakter awal dari SHA-256)
 TRACKING_HASH=$(echo -n "${PURPOSE}-${DATE_STAMP}-${RANDOM}" | sha256sum | cut -c1-12 | tr '[:lower:]' '[:upper:]')
 
-# Teks watermark tanpa "UNTUK:" dengan spasi pemisah antar pengulangan
+# Teks watermark bersih tanpa "UNTUK:"
 FULL_WM_TEXT="${PURPOSE} • ${DATE_STAMP} • ID:${TRACKING_HASH}      "
 
 SAFE_POSTFIX=$(echo "$PURPOSE" | sed 's/[^a-zA-Z0-9 _-]//g' | xargs | tr ' ' '_')
@@ -46,57 +53,50 @@ process_doc() {
         return
     fi
 
-    # Ukuran font lebih ramping (1.3% dari lebar gambar) agar tidak mengganggu detail dokumen
+    # Ukuran font ramping (1.3% dari lebar gambar)
     local font_size=$(( width * 13 / 1000 ))
     [ "$font_size" -lt 11 ] && font_size=11
 
-    # Hitung ukuran kanvas diagonal (2x sisi terpanjang)
-    local max_dim=$(( width > height ? width : height ))
-    local canvas_size=$(( max_dim * 2 ))
+    # Hitung estimasi lebar teks untuk menentukan panjang baris
+    local char_count=${#FULL_WM_TEXT}
+    local text_pixel_width=$(( char_count * font_size * 55 / 100 ))
+    [ "$text_pixel_width" -lt 100 ] && text_pixel_width=100
 
-    # Bangun pola baris teks berulang secara dinamis
+    # Buat 1 baris penuh yang melebihi diagonal gambar (1.5x lebar gambar)
+    local repeat_x=$(( (width * 15 / 10) / text_pixel_width + 2 ))
     local row_text=""
-    for i in {1..8}; do
+    for ((i=0; i<repeat_x; i++)); do
         row_text="${row_text}${FULL_WM_TEXT}"
     done
 
-    local block_text=""
-    local line_count=$(( canvas_size / (font_size * 5) ))
-    [ "$line_count" -lt 8 ] && line_count=8
+    # Hitung jumlah baris vertikal yang dibutuhkan
+    local line_step=$(( font_size * 5 ))
+    local repeat_y=$(( (height + width) / line_step + 2 ))
 
-    for ((i=0; i<line_count; i++)); do
-        if (( i % 2 == 0 )); then
-            block_text="${block_text}${row_text}\n"
-        else
-            block_text="${block_text}          ${row_text}\n"
-        fi
+    # Bangun argumen draw dalam satu kali eksekusi
+    local draw_cmds=()
+    local start_y=$(( -width / 2 ))
+
+    for ((i=0; i<repeat_y; i++)); do
+        local y_pos=$(( start_y + i * line_step ))
+        local x_offset=$(( (i % 2) * (text_pixel_width / 2) - (width / 4) ))
+
+        # Bayangan ultra-tipis
+        draw_cmds+=(-fill "rgba(0,0,0,$SHADOW_OPACITY)" -annotate "-30x-30+$((x_offset + 1))+$((y_pos + 1))" "$row_text")
+        # Teks utama ultra-subtle
+        draw_cmds+=(-fill "rgba(255,255,255,$TEXT_OPACITY)" -annotate "-30x-30+${x_offset}+${y_pos}" "$row_text")
     done
 
-    local overlay_tmp=$(mktemp /tmp/wm_overlay_XXXXXX.png)
-
-    # Opasitas diturunkan (0.09 bayangan & 0.14 putih) agar sangat subtle namun tetap terbaca saat diperbesar
-    magick -size "${canvas_size}x${canvas_size}" xc:none \
-        -gravity center \
-        -pointsize "$font_size" \
-        -interline-spacing $((font_size * 2)) \
-        -fill "rgba(0,0,0,0.09)" -annotate +1+1 "$block_text" \
-        -fill "rgba(255,255,255,0.14)" -annotate +0+0 "$block_text" \
-        -background none -rotate -30 \
-        +repage \
-        "$overlay_tmp"
-
-    # Tempelkan tepat di tengah dokumen asli, hapus EXIF lama, dan sisipkan Hash ke metadata
+    # Eksekusi semua dalam satu perintah magick
     magick "$file" \
         -auto-orient \
-        "$overlay_tmp" \
-        -gravity center \
-        -composite \
+        -gravity northwest \
+        -pointsize "$font_size" \
+        "${draw_cmds[@]}" \
         -strip \
         -set comment "Protected Document | Purpose: ${PURPOSE} | Date: ${DATE_STAMP} | SHA256-ID: ${TRACKING_HASH}" \
         -quality 92 \
         "$out_file"
-
-    rm -f "$overlay_tmp"
 
     echo "------------------------------------------------"
     echo "File Aman  : $out_file"
